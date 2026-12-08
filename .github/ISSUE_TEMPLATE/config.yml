@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation Issue
+    url: https://github.com/nulllogic/astro-linkhound#readme
+    about: 'For documentation issues, open a pull request against the README.'
