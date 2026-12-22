@@ -52,7 +52,7 @@
     "astro": "^7.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "astro": "^7.4.14",
     "typescript": "^7.0.2"
   },
