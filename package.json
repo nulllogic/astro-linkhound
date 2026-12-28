@@ -1,6 +1,6 @@
 {
   "name": "@nulllogic/astro-linkhound",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": false,
   "description": "Astro integration that sniffs out broken links after every build: internal pages, assets, #anchors and (optionally) external URLs",
   "type": "module",
