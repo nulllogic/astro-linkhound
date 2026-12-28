@@ -1,4 +1,4 @@
-import type {CheckResult, LoggingMode, Problem} from "./types.js";
+import type {CheckResult, LinkKind, LinkStats, LoggingMode, Problem} from "./types.js";
 
 export interface Logger {
   info(message: string): void;
@@ -55,11 +55,57 @@ function problemLine(p: Problem, attrWidth: number): string {
   return `  ${icon} ${pos} ${attr}  ${target}  ${reason}`;
 }
 
+const BAR_WIDTH = 24;
+
+const KIND_LABELS: Record<LinkKind, string> = {
+  navigation: "page links",
+  media: "media",
+  resources: "scripts & styles",
+  embeds: "embeds",
+  social: "social tags",
+};
+
+/** Rounded down, so 100% always means every link. */
+function percent(count: number, total: number): string {
+  const tenths = Math.floor((count * 1000) / total);
+  return tenths === 0 ? "<0.1%" : `${tenths / 10}%`;
+}
+
+/** At least one block for a count that is not 0, and a full bar only for all links. */
+function bar(count: number, total: number): string {
+  const blocks = count === total ? BAR_WIDTH : Math.min(BAR_WIDTH - 1, Math.max(1, Math.round((count / total) * BAR_WIDTH)));
+  return "█".repeat(blocks) + c.dim("░".repeat(BAR_WIDTH - blocks));
+}
+
+export function statLines(stats: LinkStats): string[] {
+  const {total} = stats;
+  if (total === 0) return [];
+
+  const rows: [string, string, number, (s: string) => string][] = [
+    ["✓", "working", stats.working, c.green],
+    ["✗", "broken", stats.broken, c.red],
+    ["⚠", "warnings", stats.warnings, c.yellow],
+    ["○", "not checked", stats.unchecked, c.dim],
+  ];
+  const width = String(total).length;
+  const kinds = (Object.keys(KIND_LABELS) as LinkKind[])
+    .filter((kind) => stats.byKind[kind] > 0)
+    .map((kind) => `${KIND_LABELS[kind]} ${stats.byKind[kind]}`);
+
+  return [
+    c.bold(plural(total, "link")),
+    ...rows
+      .filter(([, , count]) => count > 0)
+      .map(([icon, label, count, color]) => `  ${color(icon)} ${label.padEnd(11)}  ${String(count).padStart(width)}  ${color(bar(count, total))}  ${percent(count, total)}`),
+    c.dim(`  ${stats.internal} internal · ${stats.external} external${stats.ignored ? ` · ${stats.ignored} more ignored` : ""}`),
+    c.dim(`  ${kinds.join(" · ")}`),
+  ];
+}
+
 export function logResult(logger: Logger, result: CheckResult, logging: LoggingMode): void {
   if (logging === false) return;
 
-  const errors = result.problems.filter((p) => p.severity === "error").length;
-  const warnings = result.problems.length - errors;
+  const {stats} = result;
   const groups = groupByPage(result.problems);
 
   if (logging === true && groups.size > 0) {
@@ -73,8 +119,15 @@ export function logResult(logger: Logger, result: CheckResult, logging: LoggingM
     }
   }
 
-  const checked = `${plural(result.links, "link")} on ${plural(result.pages, "page")}${result.external ? `, ${result.external} external` : ""}`;
+  for (const line of statLines(stats)) logger.info(line);
+
   const time = c.dim(`in ${formatDuration(result.durationMs)}`);
+  const checkedCount = stats.total - stats.unchecked;
+  if (checkedCount === 0) {
+    logger.info(`${c.dim("○")} No links to check on ${plural(result.pages, "page")} ${time}`);
+    return;
+  }
+  const checked = `${plural(checkedCount, "link")} on ${plural(result.pages, "page")}`;
 
   if (result.problems.length === 0) {
     logger.info(`${c.green("✓")} No broken links: checked ${checked} ${time}`);
@@ -82,10 +135,10 @@ export function logResult(logger: Logger, result: CheckResult, logging: LoggingM
   }
 
   const counts = [
-    errors ? c.red(plural(errors, "broken link")) : "",
-    warnings ? c.yellow(plural(warnings, "warning")) : "",
+    stats.broken ? c.red(plural(stats.broken, "broken link")) : "",
+    stats.warnings ? c.yellow(plural(stats.warnings, "warning")) : "",
   ].filter(Boolean).join(" and ");
-  const summary = `${errors ? c.red("✗") : c.yellow("⚠")} ${counts} on ${plural(groups.size, "page")}: checked ${checked} ${time}`;
-  if (errors) logger.error(summary);
+  const summary = `${stats.broken ? c.red("✗") : c.yellow("⚠")} ${counts} on ${plural(groups.size, "page")}: checked ${checked} ${time}`;
+  if (stats.broken) logger.error(summary);
   else logger.warn(summary);
 }

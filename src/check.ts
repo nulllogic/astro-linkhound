@@ -7,7 +7,7 @@ import {checkInternalPath, createSiteIndex, isSpecialFragment, normalizeBase, ty
 import {mapLimit} from "./limit.js";
 import {resolveLink} from "./resolve.js";
 import {scanFile, type Link, type Page} from "./scan.js";
-import type {CheckResult, LinkhoundOptions, Problem} from "./types.js";
+import type {CheckResult, LinkhoundOptions, LinkKind, Problem, Severity} from "./types.js";
 
 export interface SiteConfig {
   /** Absolute path of the build output. */
@@ -40,6 +40,18 @@ function siteOrigin(site: string | undefined): string | undefined {
   }
 }
 
+const KIND_BY_TAG: Record<string, LinkKind> = {
+  a: "navigation", area: "navigation",
+  img: "media", source: "media", video: "media", audio: "media", track: "media",
+  link: "resources", script: "resources",
+  iframe: "embeds", embed: "embeds", object: "embeds",
+};
+
+function linkKind(attribute: string): LinkKind {
+  if (attribute === "meta[refresh]") return "navigation";
+  return KIND_BY_TAG[attribute.slice(0, attribute.indexOf("["))] ?? "social";
+}
+
 export async function checkSite(config: SiteConfig, options: LinkhoundOptions = {}): Promise<CheckResult> {
   const started = performance.now();
   const base = normalizeBase(config.base);
@@ -61,10 +73,17 @@ export async function checkSite(config: SiteConfig, options: LinkhoundOptions = 
   const externalOptions = resolveExternalOptions(options.checkExternalLinks);
   const external = externalOptions ? new ExternalChecker(externalOptions, config.cacheFile) : undefined;
   const pendingExternal: {page: Page; link: Link; url: string}[] = [];
-  let linkCount = 0;
+  /** Worst severity per link: one link can have both a warning and an error. */
+  const flagged = new Map<Link, Severity>();
+  const byKind: Record<LinkKind, number> = {navigation: 0, media: 0, resources: 0, embeds: 0, social: 0};
+  let internalCount = 0;
+  let externalCount = 0;
+  let uncheckedCount = 0;
+  let ignoredCount = 0;
   let pageCount = 0;
 
-  const report = (page: Page, link: Link, url: string, severity: Problem["severity"], reason: string) => {
+  const report = (page: Page, link: Link, url: string, severity: Severity, reason: string) => {
+    if (flagged.get(link) !== "error") flagged.set(link, severity);
     problems.push({page: page.path, file: page.file, url, severity, reason, attribute: link.attribute, value: link.value, line: link.line, column: link.column});
   };
 
@@ -76,23 +95,37 @@ export async function checkSite(config: SiteConfig, options: LinkhoundOptions = 
       const target = resolveLink(link.value, page.baseUrl, origin);
       if (target.kind === "skip") continue;
       if (target.kind === "invalid") {
-        if (!ignoreLink([link.value], page.path)) {
-          linkCount++;
-          report(page, link, link.value, "error", target.reason);
+        if (ignoreLink([link.value], page.path)) {
+          ignoredCount++;
+          continue;
         }
+        // Not a valid URL, so it is only external if it was meant to be one
+        if (/^(https?:)?\/\//i.test(link.value)) externalCount++;
+        else internalCount++;
+        byKind[linkKind(link.attribute)]++;
+        report(page, link, link.value, "error", target.reason);
         continue;
       }
 
       if (target.kind === "external") {
-        if (ignoreLink([link.value, target.url], page.path)) continue;
-        linkCount++;
+        if (ignoreLink([link.value, target.url], page.path)) {
+          ignoredCount++;
+          continue;
+        }
+        externalCount++;
+        byKind[linkKind(link.attribute)]++;
         if (external) pendingExternal.push({page, link, url: target.url});
+        else uncheckedCount++;
         continue;
       }
 
       const shown = `${target.pathname}${target.search}${target.hash ? `#${target.hash}` : ""}`;
-      if (ignoreLink([link.value, shown], page.path)) continue;
-      linkCount++;
+      if (ignoreLink([link.value, shown], page.path)) {
+        ignoredCount++;
+        continue;
+      }
+      internalCount++;
+      byKind[linkKind(link.attribute)]++;
 
       let result = internalCache.get(target.pathname);
       if (!result) {
@@ -132,10 +165,25 @@ export async function checkSite(config: SiteConfig, options: LinkhoundOptions = 
 
   problems.sort((a, b) => a.page.localeCompare(b.page) || a.line - b.line || a.column - b.column);
 
+  const total = internalCount + externalCount;
+  const broken = [...flagged.values()].filter((s) => s === "error").length;
+  const warnings = flagged.size - broken;
+
   return {
     pages: pageCount,
-    links: linkCount,
+    links: total,
     external: new Set(pendingExternal.map((p) => p.url)).size,
+    stats: {
+      total,
+      working: total - broken - warnings - uncheckedCount,
+      broken,
+      warnings,
+      unchecked: uncheckedCount,
+      ignored: ignoredCount,
+      internal: internalCount,
+      external: externalCount,
+      byKind,
+    },
     problems,
     durationMs: performance.now() - started,
   };

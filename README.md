@@ -51,6 +51,7 @@
   - [Internal links](#internal-links)
   - [External links](#external-links)
 - [Ignoring links](#ignoring)
+- [AI assistants](#ai)
 - [Using it in CI](#ci)
 - [Options](#options)
 - [Roadmap](#roadmap)
@@ -92,6 +93,8 @@ Links break quietly. A page gets renamed, a heading changes and its `#anchor` wi
 | 🧭 **Astro-aware** | Honours `base`, `trailingSlash`, `site`, redirects and server-rendered routes. |
 | 🌍 **External links** (opt-in) | HEAD with a GET fallback, retries with backoff, `Retry-After`, per-host limits. |
 | 💾 **Cache** | Working external links are remembered for 24 hours, so rebuilds stay fast. |
+| 📈 **Statistics** | How many links the site has, and how many work, are broken or were not checked. |
+| 🤖 **Made for AI assistants** | Every build writes an `output.json`, and `agentsMd` tells coding agents how to read it. |
 | 🧪 **CI-friendly** | `failOnBroken` fails the build, and `reportFile` writes a JSON report. |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -164,21 +167,35 @@ Problems are grouped by page. Each line shows the position in the built HTML fil
 [ERROR] [astro-linkhound]   ✗ 1:54     a[href]         ../contact/ → /contact/  not found (404)
 [ERROR] [astro-linkhound]   ✗ 1:87     a[href]         https://github.com/nulllogic/no-such-repo  404 Not Found
 [WARN] [astro-linkhound]    ⚠ 1:140    a[href]         https://www.linkedin.com/in/someone  999: the server blocks automated checks, check by hand
-[ERROR] [astro-linkhound] ✗ 6 broken links and 1 warning on 2 pages: checked 18 links on 5 pages, 3 external in 900ms
+[astro-linkhound] 18 links
+[astro-linkhound]   ✓ working      11  ███████████████░░░░░░░░░  61.1%
+[astro-linkhound]   ✗ broken        6  ████████░░░░░░░░░░░░░░░░  33.3%
+[astro-linkhound]   ⚠ warnings      1  █░░░░░░░░░░░░░░░░░░░░░░░  5.5%
+[astro-linkhound]   14 internal · 4 external
+[astro-linkhound]   page links 13 · media 3 · social tags 2
+[ERROR] [astro-linkhound] ✗ 6 broken links and 1 warning on 2 pages: checked 18 links on 5 pages in 900ms
+[astro-linkhound] Report for AI assistants and scripts: .astro/integrations/astro-linkhound/output.json
 ```
 
 When everything is fine:
 
 ```
-[astro-linkhound] ✓ No broken links: checked 412 links on 57 pages in 180ms
+[astro-linkhound] 412 links
+[astro-linkhound]   ✓ working      400  ███████████████████████░  97%
+[astro-linkhound]   ○ not checked   12  █░░░░░░░░░░░░░░░░░░░░░░░  2.9%
+[astro-linkhound]   400 internal · 12 external
+[astro-linkhound]   page links 341 · media 58 · scripts & styles 13
+[astro-linkhound] ✓ No broken links: checked 400 links on 57 pages in 180ms
 ```
+
+**○ Not checked** are external links while `checkExternalLinks` is off.
 
 > [!NOTE]
 > Astro minifies HTML by default, so most links are on line 1 of the built file. The column still points at the exact element. Set `compressHTML: false` in your Astro config if you prefer real line numbers.
 
 **✗ Broken links** are errors. **⚠ Warnings** are things linkhound can't confirm, such as a site that blocks bots, a slow server or a link outside your `base`. Warnings never fail the build.
 
-Too much for a big site? Keep only the totals, or turn the log off:
+Too much for a big site? Keep only the statistics, or turn the log off:
 
 ```js
 linkhound({
@@ -307,6 +324,49 @@ Or skip a single element right in your markup:
 
 <hr />
 
+<a id="ai"></a>
+
+## ┌ 🤖 AI assistants ┐
+
+Every build writes the result of the check as JSON, also when `failOnBroken` stops the build:
+
+```
+.astro/integrations/astro-linkhound/output.json
+```
+
+```json
+{
+  "status": "failed",
+  "message": "6 broken links and 1 warning: 18 checked links on 5 pages.",
+  "stats": {"pages": 5, "total": 18, "working": 11, "broken": 6, "warnings": 1, "unchecked": 0, "…": "…"},
+  "brokenTargets": [{"url": "/contact/", "reason": "not found (404)", "linkCount": 1, "pages": ["/blog/"]}],
+  "problems": ["…"]
+}
+```
+
+`status` is `passed`, `warnings`, `failed` or `nothing-checked` (there were no links to check). The file is not part of the build output, so it is never deployed. It is removed when a build starts, so an old result can't pass for a new one.
+
+To let coding agents find it by themselves, turn on `agentsMd`:
+
+```js
+linkhound({
+  agentsMd: true,
+});
+```
+
+The build then adds a short block to the `AGENTS.md` in your project root (or creates the file). It tells the assistant where the report is and how to show it. Everything outside the block's markers stays as it is, so it works next to [astro-kompressor](https://github.com/nulllogic/astro-kompressor). Now you can ask:
+
+> Are the links on my site fine?
+
+- **Claude Code** reads `AGENTS.md` by itself (v2.1.277 or later) if the folder has no `CLAUDE.md`. If you have one, add the line `@AGENTS.md` to it. The build reminds you, but never edits `CLAUDE.md`.
+- **Claude or ChatGPT in the browser** can't see your project: upload `output.json` to the chat. The instructions are included in the file.
+
+To write no report, set `report: false`.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<hr />
+
 <a id="ci"></a>
 
 ## ┌ 🤖 Using it in CI ┐
@@ -323,13 +383,14 @@ linkhound({
 
 `failOnBroken` fails `astro build` (exit code 1) when there is at least one **error**. Warnings never fail it.
 
-`reportFile` writes everything as JSON, relative to the project root, for example to upload as a build artifact:
+`reportFile` writes the plain result as JSON to a path you choose, relative to the project root, for example to upload as a build artifact:
 
 ```json
 {
   "pages": 5,
   "links": 18,
   "external": 3,
+  "stats": {"total": 18, "working": 11, "broken": 6, "warnings": 1, "…": "…"},
   "problems": [
     {
       "page": "/blog/",
@@ -379,8 +440,10 @@ Keep the cache between runs to skip external links that already worked, for exam
 | `failOnBroken` | `false` | Fail the build when a broken link is found |
 | `ignore` | — | Links to skip: glob, RegExp, function or an array of them |
 | `ignorePages` | — | Pages not to scan, matched against the page path |
-| `reportFile` | `false` | Also write a JSON report to this path |
-| `logging` | `true` | `true` logs every problem and the totals, `"summary"` only the totals, `false` nothing |
+| `report` | `true` | Write the [report for AI assistants](#ai) to `output.json` |
+| `agentsMd` | `false` | Add instructions for AI assistants to `AGENTS.md` (needs `report`) |
+| `reportFile` | `false` | Also write the plain result as JSON to this path |
+| `logging` | `true` | `true` logs every problem and the statistics, `"summary"` only the statistics, `false` nothing |
 
 All options are typed: your editor will autocomplete them and show their docs.
 
@@ -413,6 +476,7 @@ console.log(result.problems);
 - [x] Internal links, assets and `#anchors`
 - [x] External links with retries, cache and per-host limits
 - [x] JSON report and `failOnBroken` for CI
+- [x] Statistics, `output.json` and `AGENTS.md` for AI assistants
 - [ ] Report external links that redirect (so you can update them)
 - [ ] Check links in `astro dev` and show them in the dev toolbar
 - [ ] Check `#fragment`s on external pages

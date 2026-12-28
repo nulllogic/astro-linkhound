@@ -44,10 +44,24 @@ export interface LinkhoundOptions {
   ignore?: IgnorePattern | IgnorePattern[];
   /** Pages not to scan, matched against the page path (e.g. `/drafts/**`). */
   ignorePages?: IgnorePattern | IgnorePattern[];
-  /** Also write all problems as JSON to this file, relative to the project root. @default false */
+  /** Also write the plain result as JSON to this file, relative to the project root. @default false */
   reportFile?: string | false;
   /**
-   * `true` logs every problem grouped by page plus the totals, `"summary"` only the totals,
+   * Write a JSON report of the build to `.astro/integrations/astro-linkhound/output.json`: the status,
+   * the statistics and every problem, made for AI assistants and scripts.
+   * It is outside the build output, so it is not deployed.
+   * @default true
+   */
+  report?: boolean;
+  /**
+   * Add instructions for AI assistants (Claude, Codex, Cursor, …) to the `AGENTS.md` in
+   * the project root, so they can find and present the report. Only the block between
+   * the astro-linkhound markers is written, the rest of the file is kept. Needs `report`.
+   * @default false
+   */
+  agentsMd?: boolean;
+  /**
+   * `true` logs every problem grouped by page plus the statistics, `"summary"` only the statistics,
    * `false` nothing (except a failure when `failOnBroken` is set).
    * @default true
    */
@@ -77,10 +91,31 @@ export interface Problem extends LinkSource {
   reason: string;
 }
 
+/** `navigation`: `<a>`, `<area>`, refresh. `resources`: `<link>`, `<script>`. `social`: Open Graph and Twitter tags. */
+export type LinkKind = "navigation" | "media" | "resources" | "embeds" | "social";
+
+/** Every link counts once for each place it is used. `total` = `working` + `broken` + `warnings` + `unchecked`. */
+export interface LinkStats {
+  total: number;
+  working: number;
+  broken: number;
+  /** Links with a warning only */
+  warnings: number;
+  /** External links while `checkExternalLinks` is off */
+  unchecked: number;
+  /** Left out by the `ignore` option, not part of `total` */
+  ignored: number;
+  internal: number;
+  external: number;
+  byKind: Record<LinkKind, number>;
+}
+
 export interface CheckResult {
   pages: number;
   links: number;
+  /** Different external URLs that were checked */
   external: number;
+  stats: LinkStats;
   problems: Problem[];
   durationMs: number;
 }
